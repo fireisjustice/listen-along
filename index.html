@@ -264,6 +264,9 @@
     let userJoined = false;
     let latestState = null;
     let currentVideoId = "";
+    let needsInitialSnap = false;
+    // Offset between local browser clock and ntfy.sh server UTC clock (immune to host/friend clock skew!)
+    let serverClockOffset = 0;
 
     function fmtTime(sec) {
       const s = Math.max(0, Math.floor(sec || 0));
@@ -280,9 +283,14 @@
     function computeTargetPosition(state) {
       if (!state) return 0;
       let pos = Number(state.position || 0);
-      if (state.isPlaying && state.sentAt) {
-        const elapsed = Math.max(0, Date.now() / 1000 - Number(state.sentAt));
-        pos += elapsed;
+      if (state.isPlaying) {
+        const anchor = Number(state.serverTime || 0);
+        if (anchor > 0) {
+          const serverNow = Date.now() / 1000 - serverClockOffset;
+          pos += Math.max(0, serverNow - anchor);
+        } else if (state.receivedLocalAt) {
+          pos += Math.max(0, Date.now() / 1000 - state.receivedLocalAt);
+        }
       }
       if (state.duration && state.duration > 0) {
         pos = Math.min(pos, Number(state.duration));
@@ -293,30 +301,48 @@
     function syncPlayer(forceSeek = false) {
       if (!playerReady || !player || !userJoined || !latestState) return;
       if (!latestState.videoId || !latestState.isPlaying) {
-        try { player.pauseVideo(); } catch (_) {}
+        try {
+          if (player.setPlaybackRate) player.setPlaybackRate(1);
+          player.pauseVideo();
+        } catch (_) {}
         return;
       }
 
       const targetPos = computeTargetPosition(latestState);
       if (latestState.videoId !== currentVideoId) {
         currentVideoId = latestState.videoId;
-        player.loadVideoById({ videoId: currentVideoId, startSeconds: Math.floor(targetPos) });
+        needsInitialSnap = true;
+        player.loadVideoById({ videoId: currentVideoId, startSeconds: Math.max(0, targetPos + 0.35) });
         return;
       }
 
       const pState = player.getPlayerState ? player.getPlayerState() : -1;
       const actualPos = player.getCurrentTime ? player.getCurrentTime() : 0;
-      if (forceSeek || Math.abs(actualPos - targetPos) > 2.5) {
-        player.seekTo(targetPos, true);
+      const drift = targetPos - actualPos; // positive = friend is behind host
+
+      if (forceSeek || Math.abs(drift) > 1.8) {
+        if (player.setPlaybackRate) player.setPlaybackRate(1);
+        player.seekTo(Math.max(0, targetPos + 0.3), true);
+      } else if (Math.abs(drift) >= 0.45 && pState === YT.PlayerState.PLAYING) {
+        // Gently nudge speed without jarring skips
+        if (player.setPlaybackRate) {
+          player.setPlaybackRate(drift > 0 ? 1.05 : 0.95);
+        }
+      } else if (Math.abs(drift) <= 0.3 && player.getPlaybackRate && player.getPlaybackRate() !== 1) {
+        player.setPlaybackRate(1);
       }
+
       if (pState !== YT.PlayerState.PLAYING && pState !== YT.PlayerState.BUFFERING) {
         player.playVideo();
       }
     }
 
-    function applyState(state) {
-      latestState = state;
-      if (!state || !state.videoId) {
+    function applyState(state, serverTime) {
+      const enriched = state
+        ? { ...state, serverTime: Number(serverTime || 0), receivedLocalAt: Date.now() / 1000 }
+        : null;
+      latestState = enriched;
+      if (!enriched || !enriched.videoId) {
         setPill("idle", "Idle");
         titleEl.textContent = "Host is not playing music";
         artistEl.textContent = "Waiting for next track…";
@@ -324,13 +350,13 @@
         return;
       }
 
-      titleEl.textContent = state.title || "YouTube Music";
-      artistEl.textContent = state.artist || "YouTube Music";
-      if (state.coverUrl) coverEl.src = state.coverUrl;
-      const pos = Math.floor(computeTargetPosition(state));
-      ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(state.videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
+      titleEl.textContent = enriched.title || "YouTube Music";
+      artistEl.textContent = enriched.artist || "YouTube Music";
+      if (enriched.coverUrl) coverEl.src = enriched.coverUrl;
+      const pos = Math.floor(computeTargetPosition(enriched));
+      ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(enriched.videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
 
-      if (state.isPlaying) {
+      if (enriched.isPlaying) {
         setPill("live", "Live Sync");
       } else {
         setPill("idle", "Paused");
@@ -351,7 +377,9 @@
       timeDur.textContent = fmtTime(dur);
       barFill.style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
     }
-    setInterval(updateProgressUi, 500);
+    setInterval(updateProgressUi, 400);
+    // Continuous low-overhead drift correction loop
+    setInterval(() => syncPlayer(false), 1000);
 
     joinBtn.addEventListener("click", () => {
       userJoined = true;
@@ -385,6 +413,17 @@
             player.setVolume(Number(volSlider.value));
             syncPlayer(true);
           },
+          onStateChange: (event) => {
+            // Erase initial video buffering lag the moment playback actually begins
+            if (event.data === YT.PlayerState.PLAYING && needsInitialSnap && latestState && latestState.isPlaying) {
+              needsInitialSnap = false;
+              const targetPos = computeTargetPosition(latestState);
+              const actualPos = player.getCurrentTime ? player.getCurrentTime() : 0;
+              if (Math.abs(targetPos - actualPos) > 0.6) {
+                player.seekTo(Math.max(0, targetPos + 0.35), true);
+              }
+            }
+          },
         },
       });
     };
@@ -401,9 +440,13 @@
       es.onmessage = (evt) => {
         try {
           const envelope = JSON.parse(evt.data);
+          if (envelope.event === "open" && envelope.time) {
+            serverClockOffset = Date.now() / 1000 - Number(envelope.time);
+            return;
+          }
           if (envelope.event === "message" && envelope.message) {
             const state = JSON.parse(envelope.message);
-            if (state && state.v === 1) applyState(state);
+            if (state && state.v === 1) applyState(state, envelope.time);
           }
         } catch (_) {}
       };
