@@ -265,6 +265,7 @@
     let latestState = null;
     let currentVideoId = "";
     let needsInitialSnap = false;
+    let lastLoadOrSeekAt = 0;
     // Offset between local browser clock and ntfy.sh server UTC clock (immune to host/friend clock skew!)
     let serverClockOffset = 0;
 
@@ -299,7 +300,20 @@
     }
 
     function syncPlayer(forceSeek = false) {
-      if (!playerReady || !player || !userJoined || !latestState) return;
+      if (!playerReady || !player || !latestState) return;
+
+      // Pre-cue the video before the user clicks Join so playback starts immediately on click
+      if (!userJoined) {
+        if (latestState.videoId && latestState.videoId !== currentVideoId) {
+          currentVideoId = latestState.videoId;
+          const targetPos = computeTargetPosition(latestState);
+          try {
+            player.cueVideoById({ videoId: currentVideoId, startSeconds: Math.floor(targetPos) });
+          } catch (_) {}
+        }
+        return;
+      }
+
       if (!latestState.videoId || !latestState.isPlaying) {
         try {
           if (player.setPlaybackRate) player.setPlaybackRate(1);
@@ -308,32 +322,54 @@
         return;
       }
 
+      const nowMs = Date.now();
       const targetPos = computeTargetPosition(latestState);
+
       if (latestState.videoId !== currentVideoId) {
         currentVideoId = latestState.videoId;
         needsInitialSnap = true;
+        lastLoadOrSeekAt = nowMs;
+        roomNotice.textContent = "";
         player.loadVideoById({ videoId: currentVideoId, startSeconds: Math.max(0, targetPos + 0.35) });
         return;
       }
 
       const pState = player.getPlayerState ? player.getPlayerState() : -1;
+
+      // Never interrupt YouTube while it is actively buffering or still settling a load/seek
+      if (pState === YT.PlayerState.BUFFERING) {
+        return;
+      }
+      if (!forceSeek && nowMs - lastLoadOrSeekAt < 3000) {
+        return;
+      }
+
+      if (pState === YT.PlayerState.CUED || pState === YT.PlayerState.PAUSED || pState === YT.PlayerState.UNSTARTED) {
+        needsInitialSnap = true;
+        lastLoadOrSeekAt = nowMs;
+        player.seekTo(Math.max(0, targetPos + 0.35), true);
+        player.playVideo();
+        return;
+      }
+
+      if (pState !== YT.PlayerState.PLAYING) {
+        return;
+      }
+
       const actualPos = player.getCurrentTime ? player.getCurrentTime() : 0;
       const drift = targetPos - actualPos; // positive = friend is behind host
 
-      if (forceSeek || Math.abs(drift) > 1.8) {
+      if (forceSeek || Math.abs(drift) > 2.2) {
         if (player.setPlaybackRate) player.setPlaybackRate(1);
+        lastLoadOrSeekAt = nowMs;
         player.seekTo(Math.max(0, targetPos + 0.3), true);
-      } else if (Math.abs(drift) >= 0.45 && pState === YT.PlayerState.PLAYING) {
-        // Gently nudge speed without jarring skips
+      } else if (Math.abs(drift) >= 0.5) {
+        // Gently nudge speed without restarting buffering
         if (player.setPlaybackRate) {
           player.setPlaybackRate(drift > 0 ? 1.05 : 0.95);
         }
       } else if (Math.abs(drift) <= 0.3 && player.getPlaybackRate && player.getPlaybackRate() !== 1) {
         player.setPlaybackRate(1);
-      }
-
-      if (pState !== YT.PlayerState.PLAYING && pState !== YT.PlayerState.BUFFERING) {
-        player.playVideo();
       }
     }
 
@@ -419,9 +455,17 @@
               needsInitialSnap = false;
               const targetPos = computeTargetPosition(latestState);
               const actualPos = player.getCurrentTime ? player.getCurrentTime() : 0;
-              if (Math.abs(targetPos - actualPos) > 0.6) {
+              if (Math.abs(targetPos - actualPos) > 1.0) {
+                lastLoadOrSeekAt = Date.now();
                 player.seekTo(Math.max(0, targetPos + 0.35), true);
               }
+            }
+          },
+          onError: (event) => {
+            if (event.data === 101 || event.data === 150) {
+              roomNotice.textContent = "This track disables embedded playback — click 'YouTube Music ↗' to open it directly.";
+            } else {
+              roomNotice.textContent = "Playback error — click '↻ Resync' or open in YouTube Music.";
             }
           },
         },
