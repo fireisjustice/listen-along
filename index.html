@@ -200,21 +200,6 @@
       color: var(--muted);
     }
     input[type="range"] { accent-color: var(--accent); width: 92px; }
-    .upnext {
-      margin-top: 12px;
-      padding: 8px 11px;
-      border-radius: 9px;
-      background: #1c1c27;
-      border: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      display: none;
-    }
-    .upnext.visible { display: block; }
-    .upnext strong { color: #d4d4d8; font-weight: 600; }
     .notice {
       text-align: center;
       font-size: 12.5px;
@@ -263,7 +248,6 @@
       <label class="vol">Vol <input id="vol-slider" type="range" min="0" max="100" value="80" /></label>
     </div>
 
-    <div class="upnext" id="upnext-bar"></div>
     <div class="notice" id="room-notice"></div>
   </div>
 
@@ -282,7 +266,6 @@
     const resyncBtn = document.getElementById("resync-btn");
     const ytmLink = document.getElementById("ytm-link");
     const volSlider = document.getElementById("vol-slider");
-    const upnextBar = document.getElementById("upnext-bar");
     const roomNotice = document.getElementById("room-notice");
 
     // Dual A/B decks for near-gapless pre-buffered transitions
@@ -318,20 +301,6 @@
       statusText.textContent = text;
     }
 
-    function updateUpNextUi() {
-      if (!latestState || !latestState.nextVideoId) {
-        upnextBar.classList.remove("visible");
-        return;
-      }
-      const standby = getStandby();
-      const label = latestState.nextTitle
-        ? `${latestState.nextTitle}${latestState.nextArtist ? " — " + latestState.nextArtist : ""}`
-        : "Next queued track";
-      const badge = standby.videoId === latestState.nextVideoId && standby.primed ? "⚡ Pre-buffered:" : "Up next:";
-      upnextBar.innerHTML = `${badge} <strong>${label.replace(/</g, "&lt;")}</strong>`;
-      upnextBar.classList.add("visible");
-    }
-
     function computeTargetPosition(state) {
       if (!state) return 0;
       let pos = Number(state.position || 0);
@@ -365,7 +334,6 @@
         standby.player.mute();
         standby.player.loadVideoById({ videoId: nextId, startSeconds: 0 });
       } catch (_) {}
-      updateUpNextUi();
     }
 
     function syncPlayer(forceSeek = false) {
@@ -425,7 +393,6 @@
             newActive.player.playVideo();
           } catch (_) {}
           primeStandbyDeck();
-          updateUpNextUi();
           return;
         }
 
@@ -485,7 +452,6 @@
         setPill("idle", "Idle");
         titleEl.textContent = "Host is not playing music";
         artistEl.textContent = "Waiting for next track…";
-        upnextBar.classList.remove("visible");
         syncPlayer(false);
         return;
       }
@@ -497,7 +463,6 @@
       ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(enriched.videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
 
       setPill(enriched.isPlaying ? "live" : "idle", enriched.isPlaying ? "Live Sync" : "Paused");
-      updateUpNextUi();
       syncPlayer(false);
     }
 
@@ -566,7 +531,6 @@
                   decks[idx].player.pauseVideo();
                   decks[idx].player.seekTo(0, true);
                 } catch (_) {}
-                updateUpNextUi();
               }
               return;
             }
