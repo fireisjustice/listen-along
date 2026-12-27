@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Listen Along · YouTube Music (x10™)</title>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <style>
     :root {
       --bg: #0d0d12;
@@ -278,8 +279,21 @@
     let latestState = null;
     let needsInitialSnap = false;
     let lastLoadOrSeekAt = 0;
-    // Offset between local browser clock and ntfy.sh server UTC clock (immune to host/friend clock skew!)
-    let serverClockOffset = 0;
+    // Offset between local browser clock and true UTC clock (immune to clock skew!)
+    let utcClockOffset = 0;
+
+    // Calibrate browser clock against GitHub Pages HTTP Date header once on load
+    fetch(window.location.href, { method: "HEAD", cache: "no-store" })
+      .then((res) => {
+        const d = res.headers.get("Date");
+        if (d) {
+          const serverSec = new Date(d).getTime() / 1000;
+          if (Number.isFinite(serverSec) && serverSec > 0) {
+            utcClockOffset = serverSec - Date.now() / 1000;
+          }
+        }
+      })
+      .catch(() => {});
 
     const getActive = () => decks[activeIdx];
     const getStandby = () => decks[1 - activeIdx];
@@ -305,10 +319,15 @@
       if (!state) return 0;
       let pos = Number(state.position || 0);
       if (state.isPlaying) {
-        const anchor = Number(state.serverTime || 0);
-        if (anchor > 0) {
-          const serverNow = Date.now() / 1000 - serverClockOffset;
-          pos += Math.max(0, serverNow - anchor);
+        const sentAt = Number(state.sentAt || 0);
+        if (sentAt > 0) {
+          const trueNow = Date.now() / 1000 + utcClockOffset;
+          const elapsed = trueNow - sentAt;
+          if (elapsed >= -5 && elapsed < 36000) {
+            pos += Math.max(0, elapsed);
+          } else if (state.receivedLocalAt) {
+            pos += Math.max(0, Date.now() / 1000 - state.receivedLocalAt);
+          }
         } else if (state.receivedLocalAt) {
           pos += Math.max(0, Date.now() / 1000 - state.receivedLocalAt);
         }
@@ -443,9 +462,9 @@
       }
     }
 
-    function applyState(state, serverTime) {
+    function applyState(state) {
       const enriched = state
-        ? { ...state, serverTime: Number(serverTime || 0), receivedLocalAt: Date.now() / 1000 }
+        ? { ...state, receivedLocalAt: Date.now() / 1000 }
         : null;
       latestState = enriched;
       if (!enriched || !enriched.videoId) {
@@ -566,27 +585,25 @@
       setPill("idle", "No Room");
       roomNotice.textContent = "Open this page from a Discord 'Listen Along' button to connect.";
     } else {
-      const sseUrl = `https://ntfy.sh/${encodeURIComponent(roomId)}/sse?since=10m`;
-      const es = new EventSource(sseUrl);
-      es.onopen = () => {
+      const topic = `x10-sync/${roomId}`;
+      const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+        reconnectPeriod: 2000,
+        connectTimeout: 8000,
+        clean: true,
+      });
+      client.on("connect", () => {
         if (!latestState) setPill("idle", "Connected");
-      };
-      es.onmessage = (evt) => {
+        client.subscribe(topic);
+      });
+      client.on("message", (_topic, payload) => {
         try {
-          const envelope = JSON.parse(evt.data);
-          if (envelope.event === "open" && envelope.time) {
-            serverClockOffset = Date.now() / 1000 - Number(envelope.time);
-            return;
-          }
-          if (envelope.event === "message" && envelope.message) {
-            const state = JSON.parse(envelope.message);
-            if (state && state.v === 1) applyState(state, envelope.time);
-          }
+          const state = JSON.parse(payload.toString());
+          if (state && state.v === 1) applyState(state);
         } catch (_) {}
-      };
-      es.onerror = () => {
+      });
+      client.on("reconnect", () => {
         setPill("idle", "Reconnecting…");
-      };
+      });
     }
 
     const tag = document.createElement("script");
