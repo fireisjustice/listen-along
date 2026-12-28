@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://unpkg.com https://www.youtube.com https://s.ytimg.com; style-src 'unsafe-inline'; img-src https: data:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' wss://broker.emqx.io:8084;" />
   <title>Listen Along · YouTube Music (x10™)</title>
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" integrity="sha384-u4uqeACkFcoKl57rBQJHVGDd1pqhW4w8X3WjTu1ZksPdxoLqdt34jpoNkJisE25W" crossorigin="anonymous"></script>
   <style>
     :root {
       --bg: #0c0c11;
@@ -668,6 +670,7 @@
       roomNotice.textContent = "Open this page from a Discord 'Listen Along' button to connect.";
     } else {
       const topic = `x10-sync/${roomId}`;
+      const pingTopic = `${topic}/ping`;
       const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
         reconnectPeriod: 2000,
         connectTimeout: 8000,
@@ -675,7 +678,10 @@
       });
       client.on("connect", () => {
         if (!latestState) setPill("idle", "Connected");
-        client.subscribe(topic);
+        client.subscribe(topic, () => {
+          // Ping host so mid-song joiners receive fresh state immediately (<100ms)
+          client.publish(pingTopic, "1");
+        });
       });
       client.on("message", (_topic, payload) => {
         try {
