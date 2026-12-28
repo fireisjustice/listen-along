@@ -218,16 +218,16 @@
       min-height: 16px;
     }
 
-    /* Tiny 200x200 off-visual audio-priority A/B decks: forces YouTube ABR to 144p video + full audio */
+    /* Tiny 200x200 audio-priority A/B decks: opacity 0.02 + z-index 1 prevents Chrome iframe throttling */
     .audio-engines {
       position: fixed;
-      bottom: 0;
-      right: 0;
+      bottom: 8px;
+      right: 8px;
       width: 200px;
       height: 200px;
-      opacity: 0.001;
+      opacity: 0.02;
       pointer-events: none;
-      z-index: -1;
+      z-index: 1;
       overflow: hidden;
     }
     .audio-engines .deck {
@@ -499,12 +499,17 @@
       const actualPos = active.player.getCurrentTime ? active.player.getCurrentTime() : 0;
       const drift = targetPos - actualPos; // positive = friend is behind host
 
-      if (forceSeek || Math.abs(drift) > 2.2) {
+      if (forceSeek || Math.abs(drift) > 4.5) {
+        // Only hard-seek on manual Resync or real user scrubs (>4.5s) to avoid re-buffer silence
         if (active.player.setPlaybackRate) active.player.setPlaybackRate(1);
         lastLoadOrSeekAt = nowMs;
         active.player.seekTo(Math.max(0, targetPos + 0.25), true);
+      } else if (Math.abs(drift) >= 1.5) {
+        // Smooth fast catch-up without interrupting or re-buffering audio
+        if (active.player.setPlaybackRate) {
+          active.player.setPlaybackRate(drift > 0 ? 1.15 : 0.9);
+        }
       } else if (Math.abs(drift) >= 0.45) {
-        // Gentle audio speed nudge locks sync within ~0.3s without re-buffering
         if (active.player.setPlaybackRate) {
           active.player.setPlaybackRate(drift > 0 ? 1.05 : 0.95);
         }
@@ -619,7 +624,8 @@
               needsInitialSnap = false;
               const targetPos = computeTargetPosition(latestState);
               const actualPos = decks[idx].player.getCurrentTime ? decks[idx].player.getCurrentTime() : 0;
-              if (Math.abs(targetPos - actualPos) > 1.0) {
+              // Only re-seek if significantly off (>4s); smaller offsets catch up smoothly via playbackRate
+              if (Math.abs(targetPos - actualPos) > 4.0) {
                 lastLoadOrSeekAt = Date.now();
                 decks[idx].player.seekTo(Math.max(0, targetPos + 0.3), true);
               }
