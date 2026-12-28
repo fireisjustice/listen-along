@@ -338,17 +338,25 @@
       return `${m}:${r.toString().padStart(2, "0")}`;
     }
 
+    const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+    function sanitizeVideoId(val) {
+      const s = String(val || "").trim();
+      return VIDEO_ID_RE.test(s) ? s : "";
+    }
+
+    function sanitizeHttpsUrl(val) {
+      if (!val || typeof val !== "string") return "";
+      try {
+        const u = new URL(val);
+        if (u.protocol === "https:") return u.href;
+      } catch (_) {}
+      return "";
+    }
+
     function setPill(mode, text) {
       statusPill.classList.toggle("live", mode === "live");
       statusText.textContent = text;
-    }
-
-    function setLowVideoQuality(player) {
-      try {
-        if (player && typeof player.setPlaybackQuality === "function") {
-          player.setPlaybackQuality("tiny");
-        }
-      } catch (_) {}
     }
 
     function computeTargetPosition(state) {
@@ -513,11 +521,22 @@
     }
 
     function applyState(state) {
-      const enriched = state
-        ? { ...state, receivedLocalAt: Date.now() / 1000 }
-        : null;
+      if (!state || typeof state !== "object") {
+        latestState = null;
+        return;
+      }
+      const videoId = sanitizeVideoId(state.videoId);
+      const nextVideoId = sanitizeVideoId(state.nextVideoId);
+      const safeCover = sanitizeHttpsUrl(state.coverUrl);
+      const enriched = {
+        ...state,
+        videoId,
+        nextVideoId,
+        coverUrl: safeCover,
+        receivedLocalAt: Date.now() / 1000,
+      };
       latestState = enriched;
-      if (!enriched || !enriched.videoId) {
+      if (!videoId) {
         setPill("idle", "Idle");
         titleEl.textContent = "Host is not playing music";
         artistEl.textContent = "Waiting for next track…";
@@ -525,14 +544,14 @@
         return;
       }
 
-      titleEl.textContent = enriched.title || "YouTube Music";
-      artistEl.textContent = enriched.artist || "YouTube Music";
-      if (enriched.coverUrl) {
-        coverEl.src = enriched.coverUrl;
-        ambientBg.style.backgroundImage = `url("${enriched.coverUrl}")`;
+      titleEl.textContent = String(enriched.title || "YouTube Music").slice(0, 120);
+      artistEl.textContent = String(enriched.artist || "YouTube Music").slice(0, 120);
+      if (safeCover) {
+        coverEl.src = safeCover;
+        ambientBg.style.backgroundImage = `url(${JSON.stringify(safeCover)})`;
       }
       const pos = Math.floor(computeTargetPosition(enriched));
-      ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(enriched.videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
+      ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
 
       setPill(enriched.isPlaying ? "live" : "idle", enriched.isPlaying ? "Live Sync" : "Paused");
       syncPlayer(false);
@@ -580,7 +599,6 @@
 
     function createDeckPlayer(idx) {
       decks[idx].player = new YT.Player(`yt-deck-${idx}`, {
-        host: "https://www.youtube-nocookie.com",
         width: "200",
         height: "200",
         playerVars: {
