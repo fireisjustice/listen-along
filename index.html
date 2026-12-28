@@ -312,6 +312,7 @@
     let latestState = null;
     let needsInitialSnap = false;
     let lastLoadOrSeekAt = 0;
+    let activePlayingSince = 0;
     let utcClockOffset = 0;
 
     const getActive = () => decks[activeIdx];
@@ -375,6 +376,8 @@
 
     function primeStandbyDeck() {
       if (!userJoined || !latestState || !latestState.isPlaying) return;
+      // Never compete with Active Deck while it is still loading/starting a song!
+      if (!activePlayingSince || Date.now() - activePlayingSince < 4500) return;
       const nextId = latestState.nextVideoId;
       if (!nextId || nextId === latestState.videoId) return;
 
@@ -386,12 +389,7 @@
       standby.primed = false;
       try {
         standby.player.mute();
-        standby.player.loadVideoById({
-          videoId: nextId,
-          startSeconds: 0,
-          suggestedQuality: "tiny",
-        });
-        setLowVideoQuality(standby.player);
+        standby.player.loadVideoById({ videoId: nextId, startSeconds: 0 });
       } catch (_) {}
     }
 
@@ -408,7 +406,6 @@
             active.player.cueVideoById({
               videoId: active.videoId,
               startSeconds: Math.floor(targetPos),
-              suggestedQuality: "tiny",
             });
           } catch (_) {}
         }
@@ -416,6 +413,7 @@
       }
 
       if (!latestState.videoId || !latestState.isPlaying) {
+        activePlayingSince = 0;
         try {
           if (active.player.setPlaybackRate) active.player.setPlaybackRate(1);
           active.player.pauseVideo();
@@ -429,6 +427,7 @@
       if (latestState.videoId !== active.videoId) {
         const standby = getStandby();
         roomNotice.textContent = "";
+        activePlayingSince = 0;
 
         // Instant zero-flush A/B deck swap when Standby Deck pre-buffered this song!
         if (standby.ready && standby.player && standby.videoId === latestState.videoId) {
@@ -448,9 +447,7 @@
           try {
             newActive.player.unMute();
             newActive.player.setVolume(Number(volSlider.value));
-            setLowVideoQuality(newActive.player);
-            // Skip seekTo() when within first 1.8s so YouTube NEVER flushes the pre-buffered audio!
-            if (targetPos > 1.8) {
+            if (targetPos > 2.0) {
               needsInitialSnap = true;
               newActive.player.seekTo(targetPos + 0.25, true);
             } else {
@@ -458,23 +455,19 @@
             }
             newActive.player.playVideo();
           } catch (_) {}
-          primeStandbyDeck();
           return;
         }
 
-        // Arbitrary track not in queue: load directly on active deck at lowest video quality
+        // Arbitrary track not in queue: give Active Deck 100% dedicated bandwidth (no Deck B contention)
         active.videoId = latestState.videoId;
-        needsInitialSnap = true;
+        needsInitialSnap = targetPos > 3.0;
         lastLoadOrSeekAt = nowMs;
         active.player.unMute();
         active.player.setVolume(Number(volSlider.value));
         active.player.loadVideoById({
           videoId: active.videoId,
-          startSeconds: Math.max(0, targetPos + 0.3),
-          suggestedQuality: "tiny",
+          startSeconds: targetPos > 1.5 ? Math.floor(targetPos) : 0,
         });
-        setLowVideoQuality(active.player);
-        primeStandbyDeck();
         return;
       }
 
@@ -485,11 +478,12 @@
       if (!forceSeek && nowMs - lastLoadOrSeekAt < 2500) return;
 
       if (pState === YT.PlayerState.CUED || pState === YT.PlayerState.PAUSED || pState === YT.PlayerState.UNSTARTED) {
-        needsInitialSnap = true;
         lastLoadOrSeekAt = nowMs;
         active.player.unMute();
         active.player.setVolume(Number(volSlider.value));
-        active.player.seekTo(Math.max(0, targetPos + 0.3), true);
+        if (targetPos > 2.0) {
+          active.player.seekTo(targetPos, true);
+        }
         active.player.playVideo();
         return;
       }
@@ -586,6 +580,7 @@
 
     function createDeckPlayer(idx) {
       decks[idx].player = new YT.Player(`yt-deck-${idx}`, {
+        host: "https://www.youtube-nocookie.com",
         width: "200",
         height: "200",
         playerVars: {
@@ -595,18 +590,17 @@
           fs: 0,
           iv_load_policy: 3,
           modestbranding: 1,
+          playsinline: 1,
           rel: 0,
         },
         events: {
           onReady: () => {
             decks[idx].ready = true;
-            setLowVideoQuality(decks[idx].player);
             if (idx === activeIdx) {
               decks[idx].player.setVolume(Number(volSlider.value));
               syncPlayer(true);
             } else {
               decks[idx].player.mute();
-              primeStandbyDeck();
             }
           },
           onStateChange: (event) => {
@@ -620,14 +614,17 @@
               }
               return;
             }
-            if (event.data === YT.PlayerState.PLAYING && needsInitialSnap && latestState && latestState.isPlaying) {
-              needsInitialSnap = false;
-              const targetPos = computeTargetPosition(latestState);
-              const actualPos = decks[idx].player.getCurrentTime ? decks[idx].player.getCurrentTime() : 0;
-              // Only re-seek if significantly off (>4s); smaller offsets catch up smoothly via playbackRate
-              if (Math.abs(targetPos - actualPos) > 4.0) {
-                lastLoadOrSeekAt = Date.now();
-                decks[idx].player.seekTo(Math.max(0, targetPos + 0.3), true);
+            if (event.data === YT.PlayerState.PLAYING) {
+              if (!activePlayingSince) activePlayingSince = Date.now();
+              if (needsInitialSnap && latestState && latestState.isPlaying) {
+                needsInitialSnap = false;
+                const targetPos = computeTargetPosition(latestState);
+                const actualPos = decks[idx].player.getCurrentTime ? decks[idx].player.getCurrentTime() : 0;
+                // Only re-seek if significantly off (>4s); smaller offsets catch up smoothly via playbackRate
+                if (Math.abs(targetPos - actualPos) > 4.0) {
+                  lastLoadOrSeekAt = Date.now();
+                  decks[idx].player.seekTo(Math.max(0, targetPos + 0.3), true);
+                }
               }
             }
           },
