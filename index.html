@@ -7,9 +7,9 @@
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <style>
     :root {
-      --bg: #0d0d12;
-      --card: #16161e;
-      --border: #262633;
+      --bg: #0c0c11;
+      --card: rgba(22, 22, 31, 0.92);
+      --border: rgba(255, 255, 255, 0.08);
       --fg: #f4f4f6;
       --muted: #9ca3af;
       --accent: #5865f2;
@@ -23,19 +23,34 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at top, #1a1b2e 0%, var(--bg) 60%);
+      background: var(--bg);
       color: var(--fg);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
       padding: 20px;
+      overflow: hidden;
+      position: relative;
+    }
+    .ambient-bg {
+      position: fixed;
+      inset: -40px;
+      background-size: cover;
+      background-position: center;
+      filter: blur(55px) saturate(1.35) brightness(0.32);
+      transform: scale(1.12);
+      z-index: 0;
+      transition: background-image 0.6s ease;
     }
     .shell {
+      position: relative;
+      z-index: 2;
       width: 100%;
-      max-width: 460px;
+      max-width: 400px;
       background: var(--card);
+      backdrop-filter: blur(18px);
       border: 1px solid var(--border);
-      border-radius: 18px;
+      border-radius: 22px;
       padding: 22px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
     }
     .topbar {
       display: flex;
@@ -44,9 +59,9 @@
       margin-bottom: 18px;
     }
     .brand {
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
-      letter-spacing: 0.3px;
+      letter-spacing: 0.25px;
       color: var(--muted);
     }
     .brand span { color: var(--fg); }
@@ -54,41 +69,79 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.6px;
       padding: 5px 10px;
       border-radius: 999px;
-      background: #20202b;
+      background: rgba(255, 255, 255, 0.06);
       color: var(--muted);
     }
     .dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--amber);
     }
-    .pill.live { color: #bbf7d0; background: rgba(34, 197, 94, 0.14); }
+    .pill.live { color: #bbf7d0; background: rgba(34, 197, 94, 0.16); }
     .pill.live .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
-    .track {
-      display: flex;
-      gap: 16px;
-      align-items: center;
-      margin-bottom: 18px;
+
+    .art-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      max-width: 280px;
+      margin: 0 auto 18px;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #1a1a25;
+      border: 1px solid var(--border);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     }
     .cover {
-      width: 84px;
-      height: 84px;
-      border-radius: 12px;
-      background: #22222f;
+      width: 100%;
+      height: 100%;
       object-fit: cover;
-      flex-shrink: 0;
-      border: 1px solid var(--border);
+      display: block;
+      transition: transform 0.35s ease;
     }
-    .meta { min-width: 0; flex: 1; }
+    .join-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(12, 12, 17, 0.72);
+      backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+      padding: 18px;
+      z-index: 4;
+    }
+    .join-overlay.hidden { display: none; }
+    .join-btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 13px 24px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(88, 101, 242, 0.4);
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .join-btn:hover { background: #4752c4; transform: translateY(-1px); }
+    .join-hint { font-size: 12px; color: #d4d4d8; }
+
+    .meta {
+      text-align: center;
+      margin-bottom: 16px;
+    }
     .title {
-      font-size: 18px;
+      font-size: 19px;
       font-weight: 700;
       line-height: 1.25;
       white-space: nowrap;
@@ -103,10 +156,11 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
     .progress-wrap { margin-bottom: 16px; }
     .bar-bg {
       height: 5px;
-      background: #262635;
+      background: rgba(255, 255, 255, 0.1);
       border-radius: 999px;
       overflow: hidden;
     }
@@ -114,7 +168,7 @@
       height: 100%;
       width: 0%;
       background: linear-gradient(90deg, var(--accent), var(--yt));
-      transition: width 0.4s linear;
+      transition: width 0.35s linear;
     }
     .times {
       display: flex;
@@ -124,104 +178,86 @@
       margin-top: 6px;
       font-variant-numeric: tabular-nums;
     }
-    .player-box {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      border-radius: 12px;
-      overflow: hidden;
-      background: #0a0a0f;
-      border: 1px solid var(--border);
-      margin-bottom: 16px;
-    }
-    .deck {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-    }
-    .deck iframe { width: 100%; height: 100%; }
-    .deck.active { z-index: 2; opacity: 1; pointer-events: auto; }
-    .deck.standby { z-index: 1; opacity: 0; pointer-events: none; }
-    .join-overlay {
-      position: absolute;
-      inset: 0;
-      background: rgba(13, 13, 18, 0.86);
-      backdrop-filter: blur(6px);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      text-align: center;
-      padding: 16px;
-      z-index: 5;
-    }
-    .join-overlay.hidden { display: none; }
-    .join-btn {
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: 10px;
-      padding: 12px 22px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: transform 0.12s ease, background 0.15s ease;
-    }
-    .join-btn:hover { background: #4752c4; transform: translateY(-1px); }
-    .join-hint { font-size: 12px; color: var(--muted); }
+
     .controls {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
     }
     .btn {
-      background: #22222f;
+      background: rgba(255, 255, 255, 0.07);
       color: var(--fg);
       border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 8px 13px;
-      font-size: 12.5px;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      transition: background 0.15s ease;
     }
-    .btn:hover { background: #2c2c3d; }
+    .btn:hover { background: rgba(255, 255, 255, 0.13); }
     .vol {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       font-size: 12px;
       color: var(--muted);
     }
-    input[type="range"] { accent-color: var(--accent); width: 92px; }
+    input[type="range"] { accent-color: var(--accent); width: 84px; }
     .notice {
       text-align: center;
-      font-size: 12.5px;
+      font-size: 12px;
       color: var(--muted);
-      padding: 10px 0 2px;
+      padding-top: 10px;
+      min-height: 16px;
+    }
+
+    /* Tiny 200x200 off-visual audio-priority A/B decks: forces YouTube ABR to 144p video + full audio */
+    .audio-engines {
+      position: fixed;
+      bottom: 0;
+      right: 0;
+      width: 200px;
+      height: 200px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: -1;
+      overflow: hidden;
+    }
+    .audio-engines .deck {
+      position: absolute;
+      inset: 0;
+      width: 200px;
+      height: 200px;
     }
   </style>
 </head>
 <body>
+  <div class="ambient-bg" id="ambient-bg"></div>
+
   <div class="shell">
     <div class="topbar">
       <div class="brand">Listening to <span>YouTube Music (x10™)</span></div>
       <div class="pill" id="status-pill"><span class="dot"></span><span id="status-text">Connecting</span></div>
     </div>
 
-    <div class="track">
-      <img id="cover" class="cover" alt="Album art" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2322222f'/%3E%3Ccircle cx='32' cy='32' r='18' fill='%23ff0033'/%3E%3Cpolygon points='27,23 27,41 42,32' fill='%23fff'/%3E%3C/svg%3E" />
-      <div class="meta">
-        <div class="title" id="track-title">Waiting for song…</div>
-        <div class="artist" id="track-artist">Live synced with host</div>
+    <div class="art-stage">
+      <img id="cover" class="cover" alt="Album art" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' fill='%231a1a25'/%3E%3Ccircle cx='64' cy='64' r='34' fill='%23ff0033'/%3E%3Cpolygon points='54,47 54,81 84,64' fill='%23fff'/%3E%3C/svg%3E" />
+      <div class="join-overlay" id="join-overlay">
+        <button class="join-btn" id="join-btn">▶ Join &amp; Sync Audio</button>
+        <div class="join-hint">Audio-first live sync · zero video lag</div>
       </div>
+    </div>
+
+    <div class="meta">
+      <div class="title" id="track-title">Waiting for song…</div>
+      <div class="artist" id="track-artist">Live synced with host</div>
     </div>
 
     <div class="progress-wrap">
@@ -229,15 +265,6 @@
       <div class="times">
         <span id="time-cur">0:00</span>
         <span id="time-dur">0:00</span>
-      </div>
-    </div>
-
-    <div class="player-box">
-      <div class="deck active" id="deck-wrap-0"><div id="yt-deck-0"></div></div>
-      <div class="deck standby" id="deck-wrap-1"><div id="yt-deck-1"></div></div>
-      <div class="join-overlay" id="join-overlay">
-        <button class="join-btn" id="join-btn">▶ Join &amp; Sync Audio</button>
-        <div class="join-hint">Click once to unlock browser audio and sync live</div>
       </div>
     </div>
 
@@ -252,8 +279,14 @@
     <div class="notice" id="room-notice"></div>
   </div>
 
+  <div class="audio-engines" aria-hidden="true">
+    <div class="deck"><div id="yt-deck-0"></div></div>
+    <div class="deck"><div id="yt-deck-1"></div></div>
+  </div>
+
   <script>
     const roomId = decodeURIComponent((window.location.hash || "").replace(/^#/, "")).trim();
+    const ambientBg = document.getElementById("ambient-bg");
     const statusPill = document.getElementById("status-pill");
     const statusText = document.getElementById("status-text");
     const coverEl = document.getElementById("cover");
@@ -269,18 +302,20 @@
     const volSlider = document.getElementById("vol-slider");
     const roomNotice = document.getElementById("room-notice");
 
-    // Dual A/B decks for near-gapless pre-buffered transitions
+    // Dual 200x200 audio-priority A/B decks
     const decks = [
-      { wrap: document.getElementById("deck-wrap-0"), player: null, ready: false, videoId: "", primed: false },
-      { wrap: document.getElementById("deck-wrap-1"), player: null, ready: false, videoId: "", primed: false },
+      { player: null, ready: false, videoId: "", primed: false },
+      { player: null, ready: false, videoId: "", primed: false },
     ];
     let activeIdx = 0;
     let userJoined = false;
     let latestState = null;
     let needsInitialSnap = false;
     let lastLoadOrSeekAt = 0;
-    // Offset between local browser clock and true UTC clock (immune to clock skew!)
     let utcClockOffset = 0;
+
+    const getActive = () => decks[activeIdx];
+    const getStandby = () => decks[1 - activeIdx];
 
     // Calibrate browser clock against GitHub Pages HTTP Date header once on load
     fetch(window.location.href, { method: "HEAD", cache: "no-store" })
@@ -295,14 +330,6 @@
       })
       .catch(() => {});
 
-    const getActive = () => decks[activeIdx];
-    const getStandby = () => decks[1 - activeIdx];
-
-    function updateDeckVisibility() {
-      decks[0].wrap.className = activeIdx === 0 ? "deck active" : "deck standby";
-      decks[1].wrap.className = activeIdx === 1 ? "deck active" : "deck standby";
-    }
-
     function fmtTime(sec) {
       const s = Math.max(0, Math.floor(sec || 0));
       const m = Math.floor(s / 60);
@@ -313,6 +340,14 @@
     function setPill(mode, text) {
       statusPill.classList.toggle("live", mode === "live");
       statusText.textContent = text;
+    }
+
+    function setLowVideoQuality(player) {
+      try {
+        if (player && typeof player.setPlaybackQuality === "function") {
+          player.setPlaybackQuality("tiny");
+        }
+      } catch (_) {}
     }
 
     function computeTargetPosition(state) {
@@ -351,7 +386,12 @@
       standby.primed = false;
       try {
         standby.player.mute();
-        standby.player.loadVideoById({ videoId: nextId, startSeconds: 0 });
+        standby.player.loadVideoById({
+          videoId: nextId,
+          startSeconds: 0,
+          suggestedQuality: "tiny",
+        });
+        setLowVideoQuality(standby.player);
       } catch (_) {}
     }
 
@@ -359,13 +399,17 @@
       const active = getActive();
       if (!active.ready || !active.player || !latestState) return;
 
-      // Pre-cue the video before the user clicks Join so playback starts immediately on click
+      // Pre-cue audio metadata before the user clicks Join
       if (!userJoined) {
         if (latestState.videoId && latestState.videoId !== active.videoId) {
           active.videoId = latestState.videoId;
           const targetPos = computeTargetPosition(latestState);
           try {
-            active.player.cueVideoById({ videoId: active.videoId, startSeconds: Math.floor(targetPos) });
+            active.player.cueVideoById({
+              videoId: active.videoId,
+              startSeconds: Math.floor(targetPos),
+              suggestedQuality: "tiny",
+            });
           } catch (_) {}
         }
         return;
@@ -386,7 +430,7 @@
         const standby = getStandby();
         roomNotice.textContent = "";
 
-        // Instant A/B deck swap if Standby Deck already pre-buffered this exact track!
+        // Instant zero-flush A/B deck swap when Standby Deck pre-buffered this song!
         if (standby.ready && standby.player && standby.videoId === latestState.videoId) {
           try {
             active.player.pauseVideo();
@@ -397,17 +441,20 @@
           active.primed = false;
 
           activeIdx = 1 - activeIdx;
-          updateDeckVisibility();
-
           const newActive = getActive();
           newActive.primed = false;
-          needsInitialSnap = targetPos > 1.0;
           lastLoadOrSeekAt = nowMs;
+
           try {
             newActive.player.unMute();
             newActive.player.setVolume(Number(volSlider.value));
-            if (targetPos > 0.6) {
-              newActive.player.seekTo(targetPos + 0.2, true);
+            setLowVideoQuality(newActive.player);
+            // Skip seekTo() when within first 1.8s so YouTube NEVER flushes the pre-buffered audio!
+            if (targetPos > 1.8) {
+              needsInitialSnap = true;
+              newActive.player.seekTo(targetPos + 0.25, true);
+            } else {
+              needsInitialSnap = false;
             }
             newActive.player.playVideo();
           } catch (_) {}
@@ -415,13 +462,18 @@
           return;
         }
 
-        // Fallback: arbitrary track not in queue — load directly on active deck
+        // Arbitrary track not in queue: load directly on active deck at lowest video quality
         active.videoId = latestState.videoId;
         needsInitialSnap = true;
         lastLoadOrSeekAt = nowMs;
         active.player.unMute();
         active.player.setVolume(Number(volSlider.value));
-        active.player.loadVideoById({ videoId: active.videoId, startSeconds: Math.max(0, targetPos + 0.35) });
+        active.player.loadVideoById({
+          videoId: active.videoId,
+          startSeconds: Math.max(0, targetPos + 0.3),
+          suggestedQuality: "tiny",
+        });
+        setLowVideoQuality(active.player);
         primeStandbyDeck();
         return;
       }
@@ -429,17 +481,15 @@
       primeStandbyDeck();
 
       const pState = active.player.getPlayerState ? active.player.getPlayerState() : -1;
-
-      // Never interrupt YouTube while it is actively buffering or still settling a load/seek
       if (pState === YT.PlayerState.BUFFERING) return;
-      if (!forceSeek && nowMs - lastLoadOrSeekAt < 3000) return;
+      if (!forceSeek && nowMs - lastLoadOrSeekAt < 2500) return;
 
       if (pState === YT.PlayerState.CUED || pState === YT.PlayerState.PAUSED || pState === YT.PlayerState.UNSTARTED) {
         needsInitialSnap = true;
         lastLoadOrSeekAt = nowMs;
         active.player.unMute();
         active.player.setVolume(Number(volSlider.value));
-        active.player.seekTo(Math.max(0, targetPos + 0.35), true);
+        active.player.seekTo(Math.max(0, targetPos + 0.3), true);
         active.player.playVideo();
         return;
       }
@@ -452,12 +502,13 @@
       if (forceSeek || Math.abs(drift) > 2.2) {
         if (active.player.setPlaybackRate) active.player.setPlaybackRate(1);
         lastLoadOrSeekAt = nowMs;
-        active.player.seekTo(Math.max(0, targetPos + 0.3), true);
-      } else if (Math.abs(drift) >= 0.5) {
+        active.player.seekTo(Math.max(0, targetPos + 0.25), true);
+      } else if (Math.abs(drift) >= 0.45) {
+        // Gentle audio speed nudge locks sync within ~0.3s without re-buffering
         if (active.player.setPlaybackRate) {
           active.player.setPlaybackRate(drift > 0 ? 1.05 : 0.95);
         }
-      } else if (Math.abs(drift) <= 0.3 && active.player.getPlaybackRate && active.player.getPlaybackRate() !== 1) {
+      } else if (Math.abs(drift) <= 0.25 && active.player.getPlaybackRate && active.player.getPlaybackRate() !== 1) {
         active.player.setPlaybackRate(1);
       }
     }
@@ -477,7 +528,10 @@
 
       titleEl.textContent = enriched.title || "YouTube Music";
       artistEl.textContent = enriched.artist || "YouTube Music";
-      if (enriched.coverUrl) coverEl.src = enriched.coverUrl;
+      if (enriched.coverUrl) {
+        coverEl.src = enriched.coverUrl;
+        ambientBg.style.backgroundImage = `url("${enriched.coverUrl}")`;
+      }
       const pos = Math.floor(computeTargetPosition(enriched));
       ytmLink.href = `https://music.youtube.com/watch?v=${encodeURIComponent(enriched.videoId)}${pos >= 2 ? `&t=${pos}` : ""}`;
 
@@ -498,7 +552,7 @@
       timeDur.textContent = fmtTime(dur);
       barFill.style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
     }
-    setInterval(updateProgressUi, 400);
+    setInterval(updateProgressUi, 350);
     setInterval(() => syncPlayer(false), 1000);
 
     joinBtn.addEventListener("click", () => {
@@ -527,12 +581,21 @@
 
     function createDeckPlayer(idx) {
       decks[idx].player = new YT.Player(`yt-deck-${idx}`, {
-        height: "100%",
-        width: "100%",
-        playerVars: { autoplay: 0, controls: 1, modestbranding: 1, rel: 0 },
+        width: "200",
+        height: "200",
+        playerVars: {
+          autoplay: 0,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
+          rel: 0,
+        },
         events: {
           onReady: () => {
             decks[idx].ready = true;
+            setLowVideoQuality(decks[idx].player);
             if (idx === activeIdx) {
               decks[idx].player.setVolume(Number(volSlider.value));
               syncPlayer(true);
@@ -542,7 +605,6 @@
             }
           },
           onStateChange: (event) => {
-            // Standby deck finished buffering -> pause cleanly at 0:00 ready for instant swap
             if (idx !== activeIdx) {
               if (event.data === YT.PlayerState.PLAYING && !decks[idx].primed) {
                 decks[idx].primed = true;
@@ -553,14 +615,13 @@
               }
               return;
             }
-            // Active deck finished initial buffering -> snap to exact synced second
             if (event.data === YT.PlayerState.PLAYING && needsInitialSnap && latestState && latestState.isPlaying) {
               needsInitialSnap = false;
               const targetPos = computeTargetPosition(latestState);
               const actualPos = decks[idx].player.getCurrentTime ? decks[idx].player.getCurrentTime() : 0;
               if (Math.abs(targetPos - actualPos) > 1.0) {
                 lastLoadOrSeekAt = Date.now();
-                decks[idx].player.seekTo(Math.max(0, targetPos + 0.35), true);
+                decks[idx].player.seekTo(Math.max(0, targetPos + 0.3), true);
               }
             }
           },
